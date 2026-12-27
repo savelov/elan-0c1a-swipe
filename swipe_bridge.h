@@ -13,5 +13,6 @@ gboolean      swipe_learnable (const SwipePicture *p, int images);              
 void          swipe_free (SwipePicture *p);
 GVariant     *swipe_store (GPtrArray *pictures);                                                            /* floating */
 GPtrArray    *swipe_load (GVariant *data);                                                                  /* NULL: not ours or damaged */
+double        swipe_limit (void);                                                                           /* score needed */
 gboolean      swipe_matches (const SwipePicture *probe, GPtrArray *learned, double *score);
 G_END_DECLS

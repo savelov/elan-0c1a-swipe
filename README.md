@@ -4,18 +4,25 @@ A libfprint plug-in for the ELAN `04f3:0c1a` fingerprint sensor, as built into t
 
 libfprint's own `elan` driver lets you add a finger on this sensor, but on my laptop it then didn't recognise it. The sensor is
 only 144x64 pixels, so one image shows too little of the finger. This plug-in uses it as a **swipe** sensor: it joins the images
-of a swipe into one larger picture and compares that.
+of a swipe into one larger picture, finds its feature points and compares those. Only the points are saved, not the picture.
 
 **Experimental.** Tested on one laptop (Ubuntu 26.10, firmware 0x0142) with one user. Use it to unlock the screen, not for `sudo`
 or anything that needs real security, and keep your password.
 
 ## Results
 
-| Test | Matched |
-|---|---|
-| Own finger, live, the day after learning | 18 of 20 |
-| Another finger of the same person, live | 0 of 10 |
-| Wrong fingers in recordings, from a few people | 0 of 232 |
+Recorded swipes, 25 learned swipes per finger. "Wrong" includes other fingers of the same person and a second person:
+
+| Test | Feature points (now) | Comparing pictures (until December 2026) |
+|---|---|---|
+| Own finger, normal and slow swipes | 80 of 80 | 80 of 80 |
+| Own finger, very fast swipes (0.45 s) | 13 of 20 | 9 of 20 |
+| Wrong finger accepted | 0 of 290 | 0 of 302 |
+| Own finger, live, the day after learning | not tested yet | 18 of 20 |
+| Another finger, live | not tested yet | 0 of 10 |
+
+The rule was fixed before it saw 50 of the 80 normal and slow swipes and 70 of the 290 wrong comparisons. In that part the weakest own
+swipe scored 0.081 and the best wrong one 0.011; the limit is 0.045.
 
 The learned swipes in these tests came from a separate recorder. A set learned with this plug-in did much worse (3 of 20) because it
 accepted small pictures. The minimum for learning has been raised since then, but learning with the new limit has not been tested on a
@@ -34,6 +41,8 @@ bash build.sh
 bash tests/smoke.sh           # made-up patterns, no sensor needed
 sudo bash install.sh
 ```
+
+Fingers saved with the first version of this plug-in keep working, but their files still contain pictures until you add the finger again.
 
 Add your finger in Settings > System > Users > Fingerprint Login: 25 swipes of about 0.6 to 0.9 seconds. Small or fast pictures
 are refused while learning ("too fast"), because everything later depends on them. Fingers added with the old driver don't carry over.
@@ -80,16 +89,21 @@ want to help, open an issue with its USB ID and the `sensor dimensions` line fro
 ## See also
 
 [pustoslov/libfprint-0c1a](https://github.com/pustoslov/libfprint-0c1a) is an independent libfprint fork for the same sensor that has you
-**press** instead of swipe and stores features instead of pictures. If swiping doesn't suit you, try that one.
+**press** instead of swipe. If swiping doesn't suit you, try that one.
 
 ## How it works
 
 1. An image of the empty sensor is taken, then images are read back to back while the finger is on (about 17 a second).
 2. The sensor reads line by line, so a moving finger comes out slanted. The speed is measured and the slant removed.
 3. Neighbouring images are lined up and joined into one picture.
-4. SIFT proposes ways to lay the picture over a learned one. They are compared in strips that may shift a little against each
-   other, because skin stretches.
-5. The swipe is accepted if at least 7 of the 25 learned swipes score 0.43 or more.
+4. SIFT finds feature points in the picture, typically around 1300, and describes the surroundings of each.
+5. Similar points suggest up to five ways to lay the swipe over a learned one. Under each, a point counts if its partner is in the right
+   place, points the right way and has moved like its neighbours. That last condition allows for skin that stretches.
+6. Many ridges look alike, so some points agree by chance. The same count with the finger deliberately misplaced measures how many, and
+   that is subtracted. The score is the share of points in the overlap that agree beyond chance.
+7. The swipe is accepted if at least 5 of the 25 learned swipes score 0.045 or more.
+
+If a finger is refused, the reason is in the log (numbers only): `journalctl -u fprintd`.
 
 | File | |
 |---|---|
@@ -100,7 +114,8 @@ want to help, open an issue with its USB ID and the `sensor dimensions` line fro
 
 ## Privacy
 
-Saved fingers contain pictures of your finger, readable only by root but not encrypted. Never attach a `.print` file or anything from
+Saved fingers contain feature points, not pictures. They are still sensitive, because ridges can partly be rebuilt from such points. The
+files are readable only by root but not encrypted. Never attach a `.print` file or anything from
 `/var/lib/fprint` to an issue. The output of `try.sh diagnose` contains only numbers. This repository contains no fingerprint data.
 
 ## License

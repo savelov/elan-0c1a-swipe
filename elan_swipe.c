@@ -1,5 +1,5 @@
 /* libfprint plug-in for the ELAN 04f3:0c1a sensor (144x64) used as a swipe sensor.
- * The images of a swipe are joined into one picture on the computer and compared with 25 learned swipes.
+ * The images of a swipe are joined into one picture on the computer; its feature points are compared with 25 learned swipes.
  * Commands are those of libfprint's own elan driver. LGPL-2.1-or-later. */
 #define FP_COMPONENT "elan_swipe"
 #include <drivers_api.h>
@@ -213,6 +213,7 @@ scan_thread (GTask *task, gpointer dev, gpointer data, GCancellable *cancel)
   GThread *loader = scan->prints ? g_thread_new ("elan-swipe-load", load_prints, scan->prints) : NULL;
   GError *error = NULL;
   gint64 t0, t1;
+  double best = -1;
 
   gboolean good = capture (dev, s, cancel, &error);
   g_autoptr(GPtrArray) learned = loader ? g_thread_join (loader) : NULL;
@@ -228,18 +229,26 @@ scan_thread (GTask *task, gpointer dev, gpointer data, GCancellable *cancel)
       INFO ("picture %.1f sensor areas ", swipe_area (scan->picture));
       for (guint i = 0; learned && !scan->too_fast && i < learned->len && (scan->match < 0 || g_getenv ("ELAN_SWIPE_INFO")); i++)
         {
-          double score;
+          double score = -1;
           if (swipe_matches (scan->picture, learned->pdata[i], &score))
             scan->match = scan->match < 0 ? (int) i : scan->match;
           double area = 0;
           GPtrArray *l = learned->pdata[i];
           for (guint j = 0; l && j < l->len; j++)
             area += swipe_area (l->pdata[j]) / l->len;
-          INFO ("\n    saved finger %u (%u pictures, mean %.1f areas): score %.2f (needs 0.43) ", i + 1, l ? l->len : 0, area, score);
-          fp_dbg ("print %u: score %.2f", i, score);
+          INFO ("\n    saved finger %u (%u pictures, mean %.1f areas): score %.3f (needs %.3f) ", i + 1, l ? l->len : 0, area, score, swipe_limit ());
+          fp_dbg ("print %u: score %.3f", i, score);
+          best = MAX (best, score);
         }
       fp_dbg ("%d images, usable %d, picture %d ms, compare %d ms", s->n, !scan->too_fast, (int) ((t1 - t0) / 1000), (int) ((g_get_monotonic_time () - t1) / 1000));
+      /* say in the log why a finger was refused; numbers only */
+      if (loader && scan->too_fast)
+        g_message ("swipe too short or too fast: %d images, %.1f sensor areas", s->n, swipe_area (scan->picture));
+      else if (loader && scan->match < 0)
+        g_message ("finger not recognised: score %.3f, needs %.3f (%d images, %.1f sensor areas)", best, swipe_limit (), s->n, swipe_area (scan->picture));
     }
+  else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    g_message ("no scan: %s", error ? error->message : "unknown error");
   explicit_bzero (s, sizeof *s);
   for (guint i = 0; learned && i < learned->len; i++)
     if (learned->pdata[i])

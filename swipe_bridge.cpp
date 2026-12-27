@@ -8,9 +8,15 @@ static_assert (SWIPE_PIXELS == swipe::W * swipe::H);
 struct _SwipePicture { swipe::Picture p; };
 
 namespace {
-constexpr guint32 VERSION = 1;
-constexpr double SCALE = 1000;          // stored as 16-bit integers
-constexpr guint MAX_SIDE = 4096, MAX_PICTURES = 100;
+// Version 2 stores feature points, version 1 stored the pictures. Version 1 can still be read.
+constexpr guint32 VERSION = 2;
+#define FORMAT "(ua(uuaya(qqq)ay))"     // version, for each swipe: rows, columns, mask, points (x, y, direction), descriptors
+#define FORMAT_1 "(ua(uuayay))"
+constexpr double SCALE_1 = 1000;
+constexpr float PLACE = 16, TURN = 128; // units per pixel and per degree
+constexpr int DESC = 128;
+constexpr guint MAX_SIDE = 4095, MAX_PICTURES = 100, MAX_POINTS = 20000;
+struct Point { guint16 x, y, turn; };
 
 template <class F> void each (size_t n, F f)
 {
@@ -33,7 +39,9 @@ SwipePicture *swipe_build (const guint16 *bg, const guint16 *px, const double *t
       std::vector<swipe::Image> im;
       for (int i = 0; i < n; i++)
         im.push_back ({ { px + i * SWIPE_PIXELS, px + (i + 1) * SWIPE_PIXELS }, times[i] });
-      return new SwipePicture { swipe::build ({ bg, bg + SWIPE_PIXELS }, im) };
+      auto p = new SwipePicture { swipe::build ({ bg, bg + SWIPE_PIXELS }, im) };
+      p->p.im.release ();               // only the points are needed from here on
+      return p;
     }
   catch (...) { return nullptr; }
 }
@@ -46,60 +54,105 @@ void swipe_free (SwipePicture *p) { delete p; }
 GVariant *swipe_store (GPtrArray *a)
 {
   GVariantBuilder b;
-  g_variant_builder_init (&b, G_VARIANT_TYPE ("a(uuayay)"));
+  g_variant_builder_init (&b, G_VARIANT_TYPE ("a(uuaya(qqq)ay)"));
   for (guint i = 0; i < a->len; i++)
     {
       const swipe::Picture &p = static_cast<SwipePicture *> (a->pdata[i])->p;
-      const int rows = p.im.rows, cols = p.im.cols;
-      std::vector<guint8> im (size_t (rows) * cols * 2), mask ((size_t (rows) * cols + 7) / 8);
+      const int rows = p.mask.rows, cols = p.mask.cols;
+      std::vector<guint8> mask ((size_t (rows) * cols + 7) / 8), desc (p.keys.size () * DESC);
+      std::vector<Point> points;
       for (int r = 0, k = 0; r < rows; r++)
         for (int c = 0; c < cols; c++, k++)
-          {
-            guint16 v = guint16 (gint16 (std::clamp (std::lround (p.im.at<float> (r, c) * SCALE), -32767L, 32767L)));
-            im[2 * k] = v & 0xff; im[2 * k + 1] = v >> 8;
-            if (p.mask.at<uint8_t> (r, c)) mask[k / 8] |= 1 << (k % 8);
-          }
-      g_variant_builder_add (&b, "(uu@ay@ay)", guint32 (rows), guint32 (cols),
-                             g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, im.data (), im.size (), 1),
-                             g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, mask.data (), mask.size (), 1));
+          if (p.mask.at<uint8_t> (r, c)) mask[k / 8] |= 1 << (k % 8);
+      auto whole = [] (float x) { return guint16 (std::clamp (std::lround (x), 0L, 65535L)); };
+      for (size_t k = 0; k < p.keys.size (); k++)
+        {
+          points.push_back ({ whole (p.keys[k].x * PLACE), whole (p.keys[k].y * PLACE), whole (p.angle[k] * TURN) });
+          for (int d = 0; d < DESC; d++) desc[k * DESC + d] = guint8 (p.desc.at<float> (k, d));
+        }
+      g_variant_builder_add (&b, "(uu@ay@a(qqq)@ay)", guint32 (rows), guint32 (cols),
+                             g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, mask.data (), mask.size (), 1),
+                             g_variant_new_fixed_array (G_VARIANT_TYPE ("(qqq)"), points.data (), points.size (), sizeof (Point)),
+                             g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, desc.data (), desc.size (), 1));
     }
-  return g_variant_new ("(ua(uuayay))", VERSION, &b);
+  return g_variant_new (FORMAT, VERSION, &b);
+}
+
+namespace {
+bool read_mask (swipe::Picture &p, guint32 rows, guint32 cols, GVariant *v)
+{
+  gsize n;
+  auto bits = static_cast<const guint8 *> (g_variant_get_fixed_array (v, &n, 1));
+  if (rows < swipe::W || cols < swipe::H || rows > MAX_SIDE || cols > MAX_SIDE || n != (gsize (rows) * cols + 7) / 8) return false;
+  p.mask.create (rows, cols, CV_8U);
+  for (guint r = 0, k = 0; r < rows; r++)
+    for (guint c = 0; c < cols; c++, k++) p.mask.at<uint8_t> (r, c) = bits[k / 8] >> (k % 8) & 1;
+  p.area = cv::countNonZero (p.mask) / double (swipe::W * swipe::H);
+  return true;
+}
+
+bool read_points (swipe::Picture &p, GVariant *item)
+{
+  guint32 rows, cols; GVariant *m, *k, *d; gsize nk, nd;
+  g_variant_get (item, "(uu@ay@a(qqq)@ay)", &rows, &cols, &m, &k, &d);
+  auto points = static_cast<const Point *> (g_variant_get_fixed_array (k, &nk, sizeof (Point)));
+  auto desc = static_cast<const guint8 *> (g_variant_get_fixed_array (d, &nd, 1));
+  bool good = nk <= MAX_POINTS && nd == nk * DESC && read_mask (p, rows, cols, m);
+  if (good && nk)
+    {
+      p.desc.create (nk, DESC, CV_32F);
+      for (gsize i = 0; i < nk; i++)
+        {
+          p.keys.emplace_back (points[i].x / PLACE, points[i].y / PLACE);
+          p.angle.push_back (points[i].turn / TURN);
+          for (int j = 0; j < DESC; j++) p.desc.at<float> (i, j) = desc[i * DESC + j];
+        }
+    }
+  g_variant_unref (m); g_variant_unref (k); g_variant_unref (d);
+  return good;
+}
+
+bool read_picture (swipe::Picture &p, GVariant *item)       // version 1
+{
+  guint32 rows, cols; GVariant *a, *m; gsize n;
+  g_variant_get (item, "(uu@ay@ay)", &rows, &cols, &a, &m);
+  auto im = static_cast<const guint8 *> (g_variant_get_fixed_array (a, &n, 1));
+  bool good = read_mask (p, rows, cols, m) && n == gsize (rows) * cols * 2;
+  if (good)
+    {
+      p.im.create (rows, cols, CV_32F);
+      for (guint r = 0, k = 0; r < rows; r++)
+        for (guint c = 0; c < cols; c++, k++) p.im.at<float> (r, c) = gint16 (im[2 * k] | im[2 * k + 1] << 8) / SCALE_1;
+      swipe::find_points (p);
+      p.im.release ();
+    }
+  g_variant_unref (a); g_variant_unref (m);
+  return good;
+}
 }
 
 GPtrArray *swipe_load (GVariant *data)
 {
-  if (!data || !g_variant_is_of_type (data, G_VARIANT_TYPE ("(ua(uuayay))"))) return nullptr;
+  if (!data) return nullptr;
+  const bool points = g_variant_is_of_type (data, G_VARIANT_TYPE (FORMAT));
+  if (!points && !g_variant_is_of_type (data, G_VARIANT_TYPE (FORMAT_1))) return nullptr;
   guint32 version;
   g_variant_get_child (data, 0, "u", &version);
   GVariant *list = g_variant_get_child_value (data, 1);
   const size_t n = g_variant_n_children (list);
   GPtrArray *out = nullptr;
-  if (version == VERSION && n >= size_t (swipe::AGREE) && n <= MAX_PICTURES)
+  if (version == (points ? VERSION : 1) && n >= size_t (swipe::AGREE) && n <= MAX_PICTURES)
     try
       {
         std::vector<swipe::Picture> v (n);
-        bool good = true;
-        for (size_t i = 0; i < n && good; i++)
-          {
-            guint32 rows, cols; GVariant *a, *b; gsize na, nb;
-            g_variant_get_child (list, i, "(uu@ay@ay)", &rows, &cols, &a, &b);
-            auto im = static_cast<const guint8 *> (g_variant_get_fixed_array (a, &na, 1)), mask = static_cast<const guint8 *> (g_variant_get_fixed_array (b, &nb, 1));
-            good = rows >= swipe::W && cols >= swipe::H && rows <= MAX_SIDE && cols <= MAX_SIDE && na == gsize (rows) * cols * 2 && nb == (gsize (rows) * cols + 7) / 8;
-            if (good)
-              {
-                v[i].im.create (rows, cols, CV_32F); v[i].mask.create (rows, cols, CV_8U);
-                for (guint r = 0, k = 0; r < rows; r++)
-                  for (guint c = 0; c < cols; c++, k++)
-                    {
-                      v[i].im.at<float> (r, c) = gint16 (im[2 * k] | im[2 * k + 1] << 8) / SCALE;
-                      v[i].mask.at<uint8_t> (r, c) = mask[k / 8] >> (k % 8) & 1;
-                    }
-              }
-            g_variant_unref (a); g_variant_unref (b);
-          }
+        std::atomic<bool> good { true };
+        each (n, [&] (size_t i) {
+          GVariant *item = g_variant_get_child_value (list, i);
+          if (!(points ? read_points (v[i], item) : read_picture (v[i], item))) good = false;
+          g_variant_unref (item);
+        });
         if (good)
           {
-            each (n, [&] (size_t i) { swipe::derive (v[i]); });
             out = g_ptr_array_new_with_free_func (reinterpret_cast<GDestroyNotify> (swipe_free));
             for (auto &p : v) g_ptr_array_add (out, new SwipePicture { std::move (p) });
           }
@@ -108,6 +161,8 @@ GPtrArray *swipe_load (GVariant *data)
   g_variant_unref (list);
   return out;
 }
+
+double swipe_limit (void) { return swipe::LIMIT; }
 
 gboolean swipe_matches (const SwipePicture *probe, GPtrArray *learned, double *score)
 {

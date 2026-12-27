@@ -147,54 +147,57 @@ double percentile (std::vector<float> &v, double p)      // v sorted
   return i + 1 < v.size () ? v[i] + (k - i) * (v[i + 1] - v[i]) : v[i];
 }
 
-// Compare strip by strip; each strip may move up to 3 pixels more than its neighbour, because skin stretches.
-double follow (const Picture &a, const Picture &b, const Mat &A)
+struct Agreeing { int overlap = 0, close = 0, all = 0; };     // points in the overlap; agreeing points, strict and normal
+
+// Counts the points of a that have a similar point of b near the place where A (plus shift) puts them and that moved like
+// their neighbours. Skin stretches smoothly, so real pairs move together and chance pairs don't. D: distances between descriptors.
+Agreeing agreeing (const Picture &a, const Picture &b, const Mat &A, const Mat &D, cv::Point2f shift)
 {
-  constexpr int SL = 32, RNG = 12, STRIPS = 3;
-  const int h = a.ridge.rows, w = a.ridge.cols;
-  Mat y, my;
-  cv::warpAffine (b.ridge, y, A, { w, h }, cv::INTER_LINEAR | cv::WARP_INVERSE_MAP);
-  cv::copyMakeBorder (y, y, RNG, RNG, RNG, RNG, cv::BORDER_CONSTANT);
-  cv::warpAffine (b.maskf, my, A, { w, h }, cv::INTER_LINEAR | cv::WARP_INVERSE_MAP);
-  auto full = [&] (const Mat &m, int r, int x0, float over) {
-    for (int x = x0; x < x0 + SL; x++)
-      if (!(m.at<float> (r, x) > over)) return false;
-    return true;
-  };
-  std::vector<std::pair<Mat, double>> S;
-  for (int x0 = 0; x0 + SL <= w; x0 += SL)
+  constexpr float SIMILAR = 330, CLOSE = 260, NEAR = 10, NEIGHBOUR = 40, SAME_MOVE = 2.5;
+  constexpr double TURN = 20;
+  const double c = A.at<double> (0, 0), s = A.at<double> (1, 0), tx = A.at<double> (0, 2) + shift.x, ty = A.at<double> (1, 2) + shift.y;
+  const double turned = std::atan2 (s, c) * 180 / CV_PI;
+  struct Pair { cv::Point2f at, move; float dist; };
+  std::vector<Pair> pairs;
+  std::vector<int> owner (b.keys.size (), -1);              // each point of b is used once
+  Agreeing r;
+  for (size_t i = 0; i < a.keys.size (); i++)
     {
-      S.emplace_back ();
-      int n = 0, r0 = -1, r1 = -1;
-      for (int r = 0; r < h; r++)
-        if (full (a.maskf, r, x0, 0.f)) { if (r0 < 0) r0 = r; r1 = r + 1; n++; }
-      if (n < 60) continue;
-      int q0 = -1, q1 = -1; n = 0;
-      for (int r = r0; r < r1; r++)
-        if (full (my, r, x0, .99f)) { if (q0 < 0) q0 = r; q1 = r + 1; n++; }
-      if (n < 60) continue;
-      Mat s;
-      cv::matchTemplate (y (cv::Rect (x0, q0, SL + 2 * RNG, q1 - q0 + 2 * RNG)), a.ridge (cv::Rect (x0, q0, SL, q1 - q0)), s, cv::TM_CCORR_NORMED);
-      S.back () = { s, double (q1 - q0) * SL / (W * H) };
-    }
-  double best = -1;
-  static const Mat step = Mat::ones (7, 7, CV_8U);
-  for (size_t i = 0; i < S.size ();)
-    {
-      if (S[i].first.empty ()) { i++; continue; }
-      size_t j = i; double wt = 0; Mat M;
-      for (; j < S.size () && !S[j].first.empty (); j++)
+      const cv::Point2f k = a.keys[i], q (c * k.x - s * k.y + tx, s * k.x + c * k.y + ty);
+      const int x = std::lround (q.x), y = std::lround (q.y);
+      if (x < 0 || y < 0 || x >= b.mask.cols || y >= b.mask.rows || !b.mask.at<uint8_t> (y, x)) continue;
+      r.overlap++;
+      int best = -1; float dist = SIMILAR;
+      for (size_t j = 0; j < b.keys.size (); j++)
         {
-          Mat s = S[j].first * S[j].second;
-          if (M.empty ()) M = s;
-          else { Mat d; cv::dilate (M, d, step); M = s + d; }
-          wt += S[j].second;
+          const cv::Point2f d = b.keys[j] - q;
+          if (d.x * d.x + d.y * d.y > NEAR * NEAR || std::fabs (std::remainder (b.angle[j] - a.angle[i] - turned, 360.)) > TURN) continue;
+          if (D.at<float> (i, j) < dist) { dist = D.at<float> (i, j); best = j; }
         }
-      if (j - i >= STRIPS)
-        { double top; cv::minMaxLoc (M, nullptr, &top); best = std::max (best, top / wt); }
-      i = j;
+      if (best < 0) continue;
+      if (owner[best] >= 0)
+        {
+          if (pairs[owner[best]].dist <= dist) continue;
+          pairs[owner[best]].dist = 1e9;                    // replaced
+        }
+      owner[best] = pairs.size ();
+      pairs.push_back ({ q, b.keys[best] - q, dist });
     }
-  return best;
+  std::vector<float> X, Y;
+  for (auto &m : pairs)
+    {
+      if (m.dist > SIMILAR) continue;
+      X.clear (); Y.clear ();
+      for (auto &o : pairs)
+        if (&o != &m && o.dist < SIMILAR && cv::norm (o.at - m.at) < NEIGHBOUR) { X.push_back (o.move.x); Y.push_back (o.move.y); }
+      if (X.size () < 3) continue;
+      std::nth_element (X.begin (), X.begin () + X.size () / 2, X.end ());
+      std::nth_element (Y.begin (), Y.begin () + Y.size () / 2, Y.end ());
+      if (cv::norm (m.move - cv::Point2f (X[X.size () / 2], Y[Y.size () / 2])) > SAME_MOVE) continue;
+      r.close += m.dist < CLOSE;
+      r.all++;
+    }
+  return r;
 }
 
 }  // namespace
@@ -208,17 +211,15 @@ double signal (const uint16_t *im, const uint16_t *bg)
   return s / n;
 }
 
-void derive (Picture &p)
+void find_points (Picture &p)
 {
-  p.mask.convertTo (p.maskf, CV_32F);
   p.area = cv::countNonZero (p.mask) / double (W * H);
-  p.ridge = ridge_of (p.im, p.maskf).mul (p.maskf);
   std::vector<float> v;
   for (int r = 0; r < p.im.rows; r++)
     for (int c = 0; c < p.im.cols; c++)
       if (p.mask.at<uint8_t> (r, c)) v.push_back (p.im.at<float> (r, c));
   std::sort (v.begin (), v.end ());
-  p.keys.clear (); p.desc.release ();
+  p.keys.clear (); p.angle.clear (); p.desc.release ();
   if (v.size () < 100) return;
   double lo = percentile (v, .01), hi = percentile (v, .99);
   Mat a (p.im.size (), CV_8U), big, m;
@@ -230,7 +231,7 @@ void derive (Picture &p)
   cv::resize (m, m, {}, 2, 2, cv::INTER_NEAREST);
   std::vector<cv::KeyPoint> k;
   cv::SIFT::create (0, 3, .01, 20)->detectAndCompute (big, m, k, p.desc);
-  for (auto &x : k) p.keys.emplace_back ((x.pt.x - .5f) / 2, (x.pt.y - .5f) / 2);
+  for (auto &x : k) { p.keys.emplace_back ((x.pt.x - .5f) / 2, (x.pt.y - .5f) / 2); p.angle.push_back (x.angle); }
 }
 
 Picture build (const std::vector<uint16_t> &bg, const std::vector<Image> &images)
@@ -296,39 +297,56 @@ Picture build (const std::vector<uint16_t> &bg, const std::vector<Image> &images
     }
   p.mask = (C > 0) / 255;
   p.im = S / cv::max (C, 1e-6);
-  derive (p);
+  find_points (p);
   return p;
 }
 
 double match (const Picture &a, const Picture &b)
 {
   if (a.desc.rows < 3 || b.desc.rows < 3) return -1;
-  std::vector<std::vector<cv::DMatch>> k;
-  cv::BFMatcher ().knnMatch (a.desc, b.desc, k, 2);
-  std::vector<cv::DMatch> best;                             // one match per learned point, in order of first appearance
-  std::vector<int> where (b.desc.rows, -1);
-  for (auto &m : k)
+  Mat D;
+  cv::batchDistance (a.desc, b.desc, D, CV_32F, cv::noArray (), cv::NORM_L2);
+  std::vector<std::pair<float, int>> best (D.cols, { 1e9f, -1 });      // the most similar point of a, for each point of b
+  for (int i = 0; i < D.rows; i++)
     {
-      if (m.size () < 2 || !(m[0].distance < .95f * m[1].distance)) continue;
-      int &w = where[m[0].trainIdx];
-      if (w < 0) { w = best.size (); best.push_back (m[0]); }
-      else if (best[w].distance > m[0].distance) best[w] = m[0];
+      const float *d = D.ptr<float> (i);
+      float d1 = 1e9, d2 = 1e9; int to = -1;
+      for (int j = 0; j < D.cols; j++)
+        if (d[j] < d1) { d2 = d1; d1 = d[j]; to = j; }
+        else if (d[j] < d2) d2 = d[j];
+      if (d1 < .95f * d2 && d1 < best[to].first) best[to] = { d1, i };
     }
   std::vector<cv::Point2f> X, Y;
-  for (auto &m : best) { X.push_back (a.keys[m.queryIdx]); Y.push_back (b.keys[m.trainIdx]); }
-  double res = -1;
+  for (int j = 0; j < D.cols; j++)
+    if (best[j].second >= 0) { X.push_back (a.keys[best[j].second]); Y.push_back (b.keys[j]); }
+
+  // up to five ways to lay a over b; keep the one with the most agreeing points
+  Agreeing top; Mat top_A;
   for (int t = 0; t < 5 && X.size () >= 3; t++)
     {
       std::vector<uint8_t> in;
       Mat A = cv::estimateAffinePartial2D (X, Y, in, cv::RANSAC, 3., 1000);
       if (A.empty () || std::accumulate (in.begin (), in.end (), 0) < 3) break;
       double c = A.at<double> (0, 0), s = A.at<double> (1, 0), z = std::hypot (c, s);
-      if (z > .88 && z < 1.14 && std::abs (std::atan2 (s, c)) <= CV_PI / 4) res = std::max (res, follow (a, b, A));
+      if (z > .88 && z < 1.14 && std::abs (std::atan2 (s, c)) <= CV_PI / 4)
+        {
+          Agreeing g = agreeing (a, b, A, D, {});
+          if (top_A.empty () || g.close > top.close) { top = g; top_A = A; }
+        }
       std::vector<cv::Point2f> x, y;
       for (size_t i = 0; i < X.size (); i++) if (!in[i]) { x.push_back (X[i]); y.push_back (Y[i]); }
       X.swap (x); Y.swap (y);
     }
-  return res;
+  if (top_A.empty ()) return -1;
+
+  // the same count with the finger deliberately misplaced shows how many points agree by chance
+  double chance = 0;
+  for (cv::Point2f o : { cv::Point2f (23, 9), cv::Point2f (-19, 14), cv::Point2f (11, -24), cv::Point2f (-13, -21) })
+    {
+      Agreeing w = agreeing (a, b, top_A, D, o);
+      if (w.overlap) chance += double (w.all) * top.overlap / w.overlap / 4;
+    }
+  return (top.all - chance) / std::max (top.overlap, 25);
 }
 
 double agreement (std::vector<double> v)
