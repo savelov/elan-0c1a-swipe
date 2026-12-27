@@ -18,11 +18,15 @@ Recorded swipes, 25 learned swipes per finger. "Wrong" includes other fingers of
 | Own finger, normal and slow swipes | 80 of 80 | 80 of 80 |
 | Own finger, very fast swipes (0.45 s) | 13 of 20 | 9 of 20 |
 | Wrong finger accepted | 0 of 290 | 0 of 302 |
-| Own finger, live, the day after learning | not tested yet | 18 of 20 |
-| Another finger, live | not tested yet | 0 of 10 |
+| Own finger, live, the day after learning | 19 of 20 | 18 of 20 |
+| Another finger, live | 0 of 10 | 0 of 10 |
 
 The rule was fixed before it saw 50 of the 80 normal and slow swipes and 70 of the 290 wrong comparisons. In that part the weakest own
-swipe scored 0.081 and the best wrong one 0.011; the limit is 0.045.
+swipe scored 0.081 and the best wrong one 0.011.
+
+All results in the table are for a limit of 0.045. The one live miss scored 0.044, so the limit has since been lowered to 0.035. No wrong
+finger has scored above 0.017 so far, in recordings or live. Swipes that show too little of the finger are not counted as misses; you are
+asked to swipe again (8 times during the 20 live swipes).
 
 The learned swipes in these tests came from a separate recorder. A set learned with this plug-in did much worse (3 of 20) because it
 accepted small pictures. The minimum for learning has been raised since then, but learning with the new limit has not been tested on a
@@ -101,7 +105,7 @@ want to help, open an issue with its USB ID and the `sensor dimensions` line fro
    place, points the right way and has moved like its neighbours. That last condition allows for skin that stretches.
 6. Many ridges look alike, so some points agree by chance. The same count with the finger deliberately misplaced measures how many, and
    that is subtracted. The score is the share of points in the overlap that agree beyond chance.
-7. The swipe is accepted if at least 5 of the 25 learned swipes score 0.045 or more.
+7. The swipe is accepted if at least 5 of the 25 learned swipes score 0.035 or more.
 
 If a finger is refused, the reason is in the log (numbers only): `journalctl -u fprintd`.
 

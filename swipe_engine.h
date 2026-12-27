@@ -8,7 +8,7 @@
 namespace swipe {
 
 constexpr int W = 144, H = 64;          // sensor: long side, short side (finger moves along the short side)
-constexpr double LIMIT = 0.045;         // a learned swipe agrees from this score
+constexpr double LIMIT = 0.035;         // a learned swipe agrees from this score
 constexpr int AGREE = 5;                // number of learned swipes that must agree
 constexpr double MIN_AREA = 1.5;        // smallest picture to compare, in sensor areas
 constexpr double LEARN_AREA = 3.0;      // smallest picture to learn from
