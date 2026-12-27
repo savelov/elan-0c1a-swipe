@@ -34,6 +34,9 @@ real finger yet. If your finger is often refused, please open an issue with the 
 
 These are small tests. They only suggest a false accept rate below 1 to 2 percent per swipe.
 
+This plug-in was written with an AI assistant (Claude) and tested by me on my own laptop. The results above are from real swipes,
+including the misses. Please read the scripts before running them with `sudo`.
+
 ## Install
 
 Check that you have this sensor: `lsusb -d 04f3:0c1a`. Then, on Ubuntu 26.10 with GNOME:
