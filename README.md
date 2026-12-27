@@ -84,16 +84,35 @@ This installs nothing and prints only numbers. **Never attach `.print` files or 
 
 ## Other ELAN sensors
 
-Only `04f3:0c1a` with 144x64 pixels is supported; the plug-in refuses anything else. libfprint's `elan` driver uses the same commands
-for about 60 other ELAN sensors, and several have similar reports (enrolls, never matches). The method may work for other **swipe**
-sensors of that driver, but sizes and settings are fixed to this one, so each needs its own work and testing. Sensors that match on
-the chip (`elanmoc`) or are connected over SPI (`elanspi`) work differently. If you have another swipe sensor of the `elan` driver and
-want to help, open an issue with its USB ID and the `sensor dimensions` line from libfprint's debug output.
+This plug-in supports only `04f3:0c1a` with 144x64 pixels and refuses anything else. libfprint's `elan` driver lists about 60 more ELAN
+sensors and treats them all as swipe sensors, but many are small pads made for **pressing**. They often enrol and then never match. For
+those, a press driver is the better choice. These projects are by other people and I have not tested them; most were tried on one or a
+few laptops:
+
+| Sensor | Seen in | Project |
+|---|---|---|
+| `04f3:0c6e` | ASUS Zenbook, Vivobook Pro, ROG Flow X13 | [filip-rs/libfprint](https://github.com/filip-rs/libfprint) |
+| `04f3:0c4f` | Acer Aspire 5, Nitro, Predator Triton | [mmhanda/elan-touch](https://github.com/mmhanda/elan-touch) |
+| `04f3:0903`, tested with 96x96 pixels | ASUS Vivobook | [ravenZ3/libfprint-elan0903](https://github.com/ravenZ3/libfprint-elan0903) |
+| `04f3:0c4d`, revision 24.10 only | Lenovo IdeaPad 5 14IAL7 | [libfprint-tod-elan-04f3-0c4d](https://github.com/andresgarcia0313/libfprint-tod-elan-04f3-0c4d) |
+| `04f3:0c4b` | Lenovo ThinkPad E14 | [guide using Lenovo's own driver](https://github.com/artur-rozados/guide-elan-fingerprint-thinkpad-e14-gen5) |
+| `04f3:0c3d`, partly `04f3:0c4b` | USB readers, Lenovo laptops | [libfprint request 654](https://gitlab.freedesktop.org/libfprint/libfprint/-/merge_requests/654) |
+| `04f3:0c28` | USB readers, Lenovo ThinkPlus F1 mouse | [vrichv/libfprint-sigfm-elan-0c28](https://github.com/vrichv/libfprint-sigfm-elan-0c28) |
+
+For other readers, see this [collection of drivers by USB ID](https://github.com/jedbillyb/linux-fingerprint-drivers).
+
+The method used here might help where one image is too small and a finger can be **swiped** over the sensor, but sizes and settings are
+fixed to `0c1a`, so each sensor needs its own work and testing. I found no separate project for `04f3:0c58` (Lenovo IdeaPad 5) or
+`04f3:0c26` (a USB reader). If you have one of them and want to help, open an issue with the USB ID and the `sensor dimensions` line from
+libfprint's debug output.
 
 ## See also
 
-[pustoslov/libfprint-0c1a](https://github.com/pustoslov/libfprint-0c1a) is an independent libfprint fork for the same sensor that has you
-**press** instead of swipe. If swiping doesn't suit you, try that one.
+Two other projects for the same `0c1a` sensor have you **press** instead of swipe. If swiping doesn't suit you, try one of them, but don't
+install it together with this plug-in, because both would use the same sensor.
+
+- [pustoslov/libfprint-0c1a](https://github.com/pustoslov/libfprint-0c1a), a libfprint fork
+- [Argyriss/libfprint-elan-0c1a-ubuntu](https://github.com/Argyriss/libfprint-elan-0c1a-ubuntu), based on it, packaged for Ubuntu 26.10
 
 ## How it works
 
