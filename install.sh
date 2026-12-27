@@ -12,7 +12,7 @@ undo() {
   rm -f $P/tod-1/libelan_swipe.so; rm -rf $P/elan-swipe-lib; rmdir $P/tod-1 $P 2>/dev/null
   rm -rf "$STORE"; sed -i "/^$MARK\$/,+1d" $G; stop; }
 case "$1" in
-remove) undo; echo "Removed, including your fingers saved with this plug-in." ;;
+remove) bash "$(dirname "$(readlink -f "$0")")/login-finger.sh" off >/dev/null; undo; echo "Removed, including your fingers saved with this plug-in." ;;
 "") [ -f $B/tod/libelan_swipe.so ] || { echo "not built"; exit 1; }
   [ ! -e $P/tod-1/libelan_swipe.so ] || { echo "Already installed. To install again, first run it with: remove"; exit 1; }
   [ "$(grep -c '^\[org/gnome/login-screen\]$' $G)" = 1 ] && ! grep -q '^enable-fingerprint' $G || { echo "$G looks different than expected, nothing changed"; exit 1; }

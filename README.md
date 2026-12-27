@@ -45,6 +45,43 @@ numbers behind each swipe.
 `/etc/gdm3/greeter.dconf-defaults`), so it is only used for unlocking. `sudo bash install.sh remove` undoes both and deletes the
 fingers saved with this plug-in. After a libfprint update it may have to be rebuilt.
 
+### Fingerprint on the login screen (optional)
+
+GNOME 51 only looks for a fingerprint reader when unlocking, not on the login screen. `sudo bash login-finger.sh on` changes that,
+`off` undoes it; both take effect after a restart. Choose your user first, then swipe.
+
+- The login screen gets a changed copy of one GNOME script, and only while GNOME Shell is exactly the version it was made from. After a
+  GNOME update the login screen is back to password only; run `on` again.
+- It is less secure than a password, and your keyring (saved passwords) may stay locked until you type your password.
+- If the login screen misbehaves: Ctrl+Alt+F3, log in there, run `sudo bash login-finger.sh off`, restart.
+
+## Testers wanted
+
+So far this has run on one laptop. If you have a `04f3:0c1a` sensor, please open an issue with your laptop model, distribution, and the
+output of
+
+```
+sudo bash try.sh enroll right
+sudo bash try.sh diagnose right 20     # the same finger
+sudo bash try.sh diagnose right 10     # a different finger, should never match
+```
+
+This installs nothing and prints only numbers. **Never attach `.print` files or pictures of your finger.** Afterwards,
+`sudo rm -r /var/lib/elan-swipe-test` deletes what was saved.
+
+## Other ELAN sensors
+
+Only `04f3:0c1a` with 144x64 pixels is supported; the plug-in refuses anything else. libfprint's `elan` driver uses the same commands
+for about 60 other ELAN sensors, and several have similar reports (enrolls, never matches). The method may work for other **swipe**
+sensors of that driver, but sizes and settings are fixed to this one, so each needs its own work and testing. Sensors that match on
+the chip (`elanmoc`) or are connected over SPI (`elanspi`) work differently. If you have another swipe sensor of the `elan` driver and
+want to help, open an issue with its USB ID and the `sensor dimensions` line from libfprint's debug output.
+
+## See also
+
+[pustoslov/libfprint-0c1a](https://github.com/pustoslov/libfprint-0c1a) is an independent libfprint fork for the same sensor that has you
+**press** instead of swipe and stores features instead of pictures. If swiping doesn't suit you, try that one.
+
 ## How it works
 
 1. An image of the empty sensor is taken, then images are read back to back while the finger is on (about 17 a second).
